@@ -1,6 +1,7 @@
 import type { OrderedSet as ImmutableOrderedSet } from 'immutable';
 
 import type { StatusInteractionIntent } from '@/flavours/glitch/actions/interactions_typed';
+import { maxReactions } from '@/flavours/glitch/initial_state';
 import type {
   ExpandedStatusShape,
   StatusShape,
@@ -144,6 +145,9 @@ export const selectStatusConditions = createAppSelector(
       isQuoteFollowersOnly:
         status?.quote_approval?.automatic[0] === 'followers' ||
         status?.quote_approval?.manual[0] === 'followers',
+      isMaxReactions:
+        (status?.reactions?.filter((r) => !!r.count && r.me).length ?? 0) >=
+        maxReactions,
     };
   },
 );
@@ -177,13 +181,13 @@ export const selectStatusInteractions = createAppSelector(
       copy: addAllowed({}),
       delete: addAllowed({ isMine }),
       edit: addAllowed({ isMine }),
-      editQuotePolicy: addAllowed({ isMine, isPublic }),
       embed: addAllowed({ isPublic, isLocal }),
       favourite: addAllowed({ isLoggedIn }),
       filter: addAllowed({ isLoggedIn, isNotMine }),
-      mute: addAllowed({ isMine }),
+      mute: addAllowed({ isLoggedIn }),
       pin: addAllowed({ isMine, isNotDirect }),
       quote: addAllowed({ isLoggedIn }),
+      react: addAllowed({ isLoggedIn }),
       reblog: addAllowed({ isLoggedIn }),
       redraft: addAllowed({ isMine }),
       reply: addAllowed({ isLoggedIn }),

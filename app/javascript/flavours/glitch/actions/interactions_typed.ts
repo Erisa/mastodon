@@ -6,10 +6,11 @@ import {
   apiRevokeQuote,
   apiGetQuotes,
 } from '@/flavours/glitch/api/interactions';
+import type { MediaAttachmentType } from '@/flavours/glitch/api_types/media_attachments';
 import { browserHistory } from '@/flavours/glitch/components/router';
 import type { StatusContextType } from '@/flavours/glitch/components/status/types';
-import type { VisibilityModalCallback } from '@/flavours/glitch/features/ui/components/visibility_modal';
 import type {
+  MediaAttachment,
   StatusShape,
   StatusVisibility,
 } from '@/flavours/glitch/models/status';
@@ -18,7 +19,7 @@ import {
   createDataLoadingThunk,
 } from '@/flavours/glitch/store/typed_functions';
 
-import { deleteModal } from '../initial_state';
+import { boostModal, deleteModal, favouriteModal } from '../initial_state';
 import { selectComposerIsChanged } from '../reducers/slices/composer';
 import { selectStatusInteractions } from '../selectors/statuses';
 
@@ -26,6 +27,8 @@ import { showAlert, showGenericAlert } from './alerts';
 import { replyComposeById, quoteComposeById } from './compose_typed';
 import { importFetchedStatus, importFetchedStatuses } from './importer';
 import {
+  addReaction,
+  removeReaction,
   bookmark,
   favourite,
   pin,
@@ -38,7 +41,6 @@ import {
   deleteStatus,
   editStatus,
   muteStatus,
-  setStatusQuotePolicy,
   translateStatus,
   undoStatusTranslation,
   unmuteStatus,
@@ -48,7 +50,6 @@ export type StatusInteractionIntent =
   | 'bookmark'
   | 'copy'
   | 'delete'
-  | 'editQuotePolicy'
   | 'edit'
   | 'embed'
   | 'favourite'
@@ -56,6 +57,7 @@ export type StatusInteractionIntent =
   | 'mute'
   | 'pin'
   | 'quote'
+  | 'react'
   | 'reblog'
   | 'redraft'
   | 'reply'
@@ -92,11 +94,20 @@ export const statusInteraction = createAppThunk(
     {
       statusId,
       contextType,
+      emoji,
       intent,
+      force = false,
     }: {
       statusId?: string;
       contextType?: StatusContextType;
+      // maybe find a different way to handle this?
+      emoji?: {
+        name: string;
+        url?: string;
+        remove: boolean;
+      };
       intent: StatusInteractionIntent;
+      force?: boolean;
     },
     { getState, dispatch },
   ) => {
@@ -188,19 +199,6 @@ export const statusInteraction = createAppThunk(
         }
         return;
       }
-      case 'editQuotePolicy':
-        dispatch(
-          openModal({
-            modalType: 'COMPOSE_PRIVACY',
-            modalProps: {
-              statusId,
-              onChange: ((_, policy) => {
-                void dispatch(setStatusQuotePolicy({ statusId, policy }));
-              }) satisfies VisibilityModalCallback,
-            },
-          }),
-        );
-        return;
       case 'embed':
         dispatch(
           openModal({
@@ -220,6 +218,18 @@ export const statusInteraction = createAppThunk(
       case 'favourite':
         if (status.favourited) {
           dispatch(unfavourite(statusImmutable));
+        } else if (favouriteModal && !force) {
+          dispatch(
+            openModal({
+              modalType: 'FAVOURITE',
+              modalProps: {
+                statusId,
+                onFavourite: () => {
+                  dispatch(favourite(statusImmutable));
+                },
+              },
+            }),
+          );
         } else {
           dispatch(favourite(statusImmutable));
         }
@@ -239,13 +249,37 @@ export const statusInteraction = createAppThunk(
         }
         return;
       case 'quote':
-        dispatch(quoteComposeById(statusId));
+        dispatch(quoteComposeById({ statusId }));
         return;
+      case 'react': {
+        if (emoji) {
+          if (emoji.remove) {
+            dispatch(removeReaction(statusId, emoji.name));
+          } else {
+            dispatch(addReaction(statusId, emoji.name, emoji.url));
+          }
+        }
+        return;
+      }
       case 'reblog':
         if (status.reblogged) {
           void dispatch(unreblog({ statusId }));
         } else {
-          void dispatch(reblog({ statusId, visibility: status.visibility }));
+          if (boostModal && !force) {
+            dispatch(
+              openModal({
+                modalType: 'BOOST',
+                modalProps: {
+                  statusId,
+                  onReblog: (visibility: StatusVisibility) => {
+                    void dispatch(reblog({ statusId, visibility }));
+                  },
+                },
+              }),
+            );
+          } else {
+            void dispatch(reblog({ statusId, visibility: status.visibility }));
+          }
         }
         return;
       case 'redraft':
@@ -294,6 +328,67 @@ export const statusInteraction = createAppThunk(
         } else {
           dispatch(translateStatus(statusId));
         }
+    }
+  },
+);
+
+export const openAttachmentGallery = createAppThunk(
+  (
+    arg: { statusId: string; attachmentId?: string },
+    { getState, dispatch },
+  ) => {
+    const { statusId, attachmentId } = arg;
+    const status = getState().statuses.get(statusId);
+    const attachments = status?.get('media_attachments') as
+      | Immutable.List<MediaAttachment>
+      | undefined;
+    const attachment = attachmentId
+      ? attachments?.find((attachment) => attachmentId === attachment.get('id'))
+      : attachments?.first();
+
+    if (!status || !attachments?.size || !attachment) {
+      return;
+    }
+
+    const props = {
+      statusId,
+      lang: status.get('language'),
+    };
+
+    const type = attachment.get('type') as MediaAttachmentType;
+    if (type === 'video') {
+      dispatch(
+        openModal({
+          modalType: 'VIDEO',
+          modalProps: {
+            ...props,
+            media: attachment,
+            options: { autoPlay: true },
+          },
+        }),
+      );
+    } else if (type === 'audio') {
+      dispatch(
+        openModal({
+          modalType: 'AUDIO',
+          modalProps: {
+            ...props,
+            media: attachment,
+            options: { autoPlay: true },
+          },
+        }),
+      );
+    } else if (type === 'image' || type === 'gifv') {
+      const index = attachments.findIndex(
+        (x) => x.get('id') === attachment.get('id'),
+      );
+
+      dispatch(
+        openModal({
+          modalType: 'MEDIA',
+          modalProps: { ...props, media: attachments, index },
+        }),
+      );
     }
   },
 );
